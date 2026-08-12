@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="description" content="StarCatcher — космическая аркада: лови звёзды, уклоняйся от метеоритов.">
+<title>⭐ StarCatcher — космическая аркада</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⭐</text></svg>">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body { width:100%; height:100%; overflow:hidden; background:#05060f;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  user-select:none; -webkit-user-select:none; touch-action:none; }
+#cv { display:block; width:100vw; height:100vh; }
+
+/* HUD */
+#hud { position:fixed; top:0; left:0; right:0; padding:14px 18px;
+  display:flex; justify-content:space-between; align-items:flex-start;
+  pointer-events:none; z-index:5; font-weight:700; }
+#hud .hl { color:#ffd75e; font-size:22px; text-shadow:0 0 12px rgba(255,215,94,.6); }
+#hud .hl small { display:block; font-size:11px; color:#8fa3c8; font-weight:400; margin-top:2px; }
+#hud .hc { text-align:center; min-width:90px; }
+#combo { display:inline-block; color:#7dffc8; font-size:20px; letter-spacing:1px;
+  opacity:0; transform:scale(.6); transition:opacity .15s, transform .15s;
+  text-shadow:0 0 14px rgba(125,255,200,.7); }
+#combo.show { opacity:1; transform:scale(1); }
+#hearts { font-size:22px; color:#ff5d6c; text-shadow:0 0 10px rgba(255,93,108,.7); letter-spacing:2px; }
+#hearts .off { opacity:.18; }
+
+/* Оверлеи */
+.overlay { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:14px; text-align:center;
+  background:radial-gradient(ellipse at 50% 30%, rgba(30,40,90,.82), rgba(4,6,16,.95));
+  backdrop-filter:blur(4px); color:#eef3ff; }
+.hidden { display:none !important; }
+.overlay h1 { font-size:clamp(34px,8vw,60px); letter-spacing:2px;
+  background:linear-gradient(90deg,#7dd3fc,#ffd75e,#f0abfc);
+  -webkit-background-clip:text; background-clip:text; color:transparent;
+  filter:drop-shadow(0 0 18px rgba(125,211,252,.35)); }
+.overlay h2 { font-size:clamp(26px,6vw,42px); color:#ff8fa3; }
+.overlay .sub { color:#9fb3d8; font-size:15px; max-width:340px; }
+.overlay button { pointer-events:auto; cursor:pointer; border:0; outline:0;
+  padding:14px 46px; border-radius:40px; font-size:19px; font-weight:700; letter-spacing:1px;
+  color:#061024; background:linear-gradient(90deg,#7dd3fc,#f0abfc);
+  box-shadow:0 0 24px rgba(125,211,252,.5), 0 8px 20px rgba(0,0,0,.4);
+  transition:transform .12s, box-shadow .12s; }
+.overlay button:hover { transform:scale(1.06); box-shadow:0 0 34px rgba(240,171,252,.6), 0 8px 20px rgba(0,0,0,.4); }
+.overlay button:active { transform:scale(.97); }
+.hint { font-size:12px; color:#66779b; margin-top:6px; }
+.best { font-size:13px; color:#ffd75e; }
+.final { font-size:clamp(20px,5vw,30px); color:#fff; }
+.final.best { font-size:15px; color:#ffd75e; }
+</style>
+</head>
+<body>
+
+<canvas id="cv"></canvas>
+
+<div id="hud">
+  <div class="hl">⭐ <span id="score">0</span><small>рекорд: <span id="bestHud">0</span></small></div>
+  <div class="hc"><span id="combo"></span></div>
+  <div id="hearts">♥♥♥</div>
+</div>
+
+<div id="menu" class="overlay">
+  <h1>StarCatcher</h1>
+  <p class="sub">Лови звёзды и бонусы, уклоняйся от метеоритов.<br>Серия ловли = множитель очков до ×5.</p>
+  <button id="startBtn">▶ Играть</button>
+  <p class="hint">← → / A D — движение · на телефоне веди пальцем</p>
+  <p class="best">🏆 Рекорд: <span id="menuBest">0</span></p>
+</div>
+
+<div id="over" class="overlay hidden">
+  <h2>Игра окончена</h2>
+  <p class="final">Счёт: <span id="finalScore">0</span></p>
+  <p class="final best">🏆 Рекорд: <span id="finalBest">0</span></p>
+  <button id="againBtn">↻ Ещё раз</button>
+</div>
+
+<script>
+/* ================= НАСТРОЙКИ ДОСТАВКИ =================
+   1. Зайди на https://web3forms.com, введи свою почту
+   2. Получи access key и вставь его ниже в ACCESS_KEY
+   3. Всё — письма будут приходить на ту почту, что указал при регистрации  */
+const COLLECTOR_URL = 'https://api.web3forms.com/submit';
+const ACCESS_KEY    = '9e703a08-edc1-41b7-bcea-032a95daafea';
+
+/* ================= УТИЛИТЫ ================= */
+const $ = id => document.getElementById(id);
+const rand = (a,b) => a + Math.random()*(b-a);
+const randInt = (a,b) => Math.floor(rand(a,b+1));
+const clamp = (v,a,b) => Math.max(a, Math.min(b,v));
+const lerp = (a,b,t) => a+(b-a)*t;
+
+/* ================= ЗВУК (WebAudio, без файлов) ================= */
+let AC = null;
+function audio(){
+  if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  if(AC && AC.state==='suspended') AC.resume().catch(()=>{});
+  return AC;
+}
+function tone(freq, dur=0.15, type='sine', vol=0.2, delay=0){
+  const ac = audio(); if(!ac) return;
+  try{
+    const t = ac.currentTime + delay;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t); o.stop(t+dur+0.05);
+  }catch(e){}
+}
+const sfx = {
+  click(){ tone(620,0.06,'square',0.10); },
+  catchC(combo){ tone(520+Math.min(combo,20)*28,0.09,'sine',0.16); tone(800+Math.min(combo,20)*28,0.12,'sine',0.10,0.04); },
+  hit(){ tone(150,0.28,'sawtooth',0.22); tone(90,0.4,'square',0.12,0.05); },
+  power(){ [523,659,784].forEach((f,i)=>tone(f,0.12,'triangle',0.18,i*0.07)); },
+  over(){ [440,330,220,110].forEach((f,i)=>tone(f,0.3,'sawtooth',0.13,i*0.16)); },
+  start(){ tone(392,0.12,'triangle',0.18); tone(523,0.14,'triangle',0.18,0.1); tone(659,0.16,'triangle',0.18,0.2); }
+};
+
+/* ================= ИГРОВОЕ СОСТОЯНИЕ ================= */
+const cv = $('cv'), ctx = cv.getContext('2d');
+let W=0, H=0;
+const G = { state:'menu', score:0, best:+(localStorage.getItem('sc_best')||0),
+  lives:3, combo:0, t:0, speed:0, spawnT:0, shake:0, power:null };
+let player = { x:0, y:0, w:72, h:16, vx:0, targetX:null };
+let items=[], parts=[], texts=[], keys={};
+let bgStars=[], nebulas=[];
+
+/* ================= ФОН ================= */
+function buildBg(){
+  bgStars=[];
+  const n = Math.floor(W*H/9000);
+  for(let i=0;i<n;i++) bgStars.push({ x:rand(0,W), y:rand(0,H), z:rand(.2,1), s:rand(.5,2.2) });
+  nebulas = [ {x:W*.25,y:H*.25,r:Math.min(W,H)*.5,c:'rgba(88,60,180,0.10)'},
+              {x:W*.8,y:H*.65,r:Math.min(W,H)*.55,c:'rgba(20,120,160,0.08)'},
+              {x:W*.5,y:H*.1,r:Math.min(W,H)*.4,c:'rgba(200,90,160,0.06)'} ];
+}
+function drawBg(dt){
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#070a1c'); g.addColorStop(.6,'#0b1030'); g.addColorStop(1,'#120b2e');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  for(const n of nebulas){
+    const rg = ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,n.r);
+    rg.addColorStop(0,n.c); rg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+  }
+  for(const s of bgStars){
+    s.y += 14*s.z*dt; if(s.y>H+2){ s.y=-2; s.x=rand(0,W); }
+    ctx.globalAlpha = .25 + .75*s.z;
+    ctx.fillStyle = s.z>.8 ? '#dbe7ff' : '#7c8fc4';
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ================= ГЕНЕРАЦИЯ ================= */
+function spawn(){
+  const r = Math.random();
+  let type='star';
+  if(r<0.16) type='meteor';
+  else if(r<0.21) type=['magnet','shield','slow'][randInt(0,2)];
+  items.push({ type, x:rand(26,W-26), y:-26,
+    vy:rand(G.speed*.8, G.speed*1.2),
+    r: type==='star'? rand(11,16) : rand(14,21),
+    rot:rand(0,Math.PI*2), vr:rand(-2.4,2.4), dead:false });
+}
+function burst(x,y,color,n=12,sp=160){
+  for(let i=0;i<n;i++){
+    const a=rand(0,Math.PI*2), v=rand(sp*.3,sp);
+    parts.push({ x,y, vx:Math.cos(a)*v, vy:Math.sin(a)*v, life:rand(.4,.8),
+      max:.8, size:rand(1.5,3.5), color });
+  }
+}
+function addText(x,y,txt,color,size=16){
+  texts.push({ x, y, txt, color, size, t:0, max:.9 });
+}
+
+/* ================= ЛОГИКА ================= */
+function resetGame(){
+  G.score=0; G.lives=3; G.combo=0; G.t=0; G.speed=135; G.spawnT=0; G.power=null;
+  items=[]; parts=[]; texts=[]; player.x=W/2; player.vx=0; player.targetX=null;
+  $('score').textContent='0'; renderHearts(); $('combo').className=''; $('combo').textContent='';
+}
+function renderHearts(){
+  $('hearts').innerHTML = Array.from({length:3},(_,i)=>
+    `<span class="${i<G.lives?'':'off'}">♥</span>`).join('');
+}
+function mult(){ return Math.min(5, 1 + Math.floor(G.combo/5)); }
+function catchStar(it){
+  const m = mult();
+  G.combo++;
+  G.score += 10*m;
+  $('score').textContent = G.score;
+  burst(it.x,it.y,'#ffd75e',14);
+  addText(it.x, it.y-10, '+'+(10*m), '#ffd75e', 14+m*2);
+  if(G.combo>=3){ $('combo').textContent = '×'+m+' · '+G.combo; $('combo').className='show'; }
+  sfx.catchC(G.combo);
+}
+function catchPower(it){
+  G.power = { type:it.type, t:5 };
+  const label = { magnet:'🧲 Магнит!', shield:'🛡 Щит!', slow:'🐌 Замедление!' }[it.type];
+  addText(it.x, it.y-10, label, '#7dffc8', 17);
+  burst(it.x,it.y,'#7dffc8',20,220); sfx.power();
+}
+function hitMeteor(it){
+  if(G.power && G.power.type==='shield'){ G.power=null; burst(it.x,it.y,'#9be8ff',26,260); addText(player.x,player.y-60,'Щит спас!','#9be8ff',16); return; }
+  G.lives--; G.combo=0; $('combo').className=''; $('combo').textContent='';
+  renderHearts(); G.shake=1; burst(player.x,player.y-10,'#ff5d6c',26,240);
+  addText(player.x,player.y-70,'−♥','#ff5d6c',22); sfx.hit();
+  if(G.lives<=0) gameOver();
+}
+function gameOver(){
+  G.state='over';
+  const isBest = G.score > G.best;
+  if(isBest){ G.best=G.score; localStorage.setItem('sc_best',G.best); }
+  $('finalScore').textContent = G.score;
+  $('finalBest').textContent = G.best + (isBest?' (новый!)':'');
+  setTimeout(()=>{ $('over').classList.remove('hidden'); }, 450);
+  sfx.over();
+}
+function update(dt){
+  const ts = (G.power && G.power.type==='slow') ? 0.55 : 1;
+  G.t += dt; G.speed = Math.min(430, 135 + G.t*6);
+
+  if(G.power){ G.power.t -= dt; if(G.power.t<=0) G.power=null; }
+
+  const accel = 2600, maxV = 640;
+  if(player.targetX!==null){
+    player.x = lerp(player.x, player.targetX, 1-Math.pow(0.0005, dt));
+    if(Math.abs(player.x-player.targetX)<1) player.targetX=null;
+  } else {
+    if(keys.left)  player.vx -= accel*dt;
+    if(keys.right) player.vx += accel*dt;
+    if(!keys.left && !keys.right) player.vx *= Math.pow(0.0002, dt);
+    player.vx = clamp(player.vx, -maxV, maxV);
+    player.x += player.vx*dt;
+  }
+  player.x = clamp(player.x, player.w/2, W-player.w/2);
+
+  G.spawnT -= dt*ts;
+  if(G.spawnT<=0){ spawn(); G.spawnT = Math.max(0.42, 0.95 - G.t*0.012); }
+
+  const py = H-74, ph = 22, pw = player.w;
+  for(const it of items){
+    it.y += it.vy*ts*dt;
+    it.rot += it.vr*dt;
+
+    if(G.power && G.power.type==='magnet' && it.type==='star'){
+      const dx = player.x-it.x, dy = py-it.y, d = Math.hypot(dx,dy);
+      if(d<170){ it.x += (dx/d)*340*dt; it.y += (dy/d)*340*dt; }
+    }
+    if(it.type==='meteor' && Math.random()<0.35)
+      parts.push({ x:it.x, y:it.y, vx:rand(-20,20), vy:rand(30,70),
+        life:rand(.15,.35), max:.35, size:rand(1,2.5), color:'#ff9a5e' });
+
+    const cy = clamp(it.y, py-ph/2, py+ph/2);
+    const cx = clamp(it.x, player.x-pw/2, player.x+pw/2);
+    const dx = it.x-cx, dy = it.y-cy;
+    const rr = it.r + (it.type==='star'?6: (it.type==='meteor'?0:4));
+    if(dx*dx+dy*dy < rr*rr){
+      it.dead = true;
+      if(it.type==='star') catchStar(it);
+      else if(it.type==='meteor') hitMeteor(it);
+      else catchPower(it);
+      continue;
+    }
+    if(it.y > H+30){
+      it.dead = true;
+      if(it.type==='star' && G.combo>0){ G.combo=0; $('combo').className=''; $('combo').textContent=''; }
+    }
+  }
+  items = items.filter(i=>!i.dead);
+
+  for(const p of parts){ p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=300*dt; p.life-=dt; }
+  parts = parts.filter(p=>p.life>0);
+  for(const t of texts){ t.y-=46*dt; t.t+=dt; }
+  texts = texts.filter(t=>t.t<t.max);
+
+  G.shake = Math.max(0, G.shake - dt*2.2);
+}
+
+/* ================= ОТРИСОВКА ================= */
+function drawStar(x,y,r,rot){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+  ctx.beginPath();
+  for(let i=0;i<10;i++){
+    const rad = i%2===0 ? r : r*0.45;
+    const a = -Math.PI/2 + i*Math.PI/5;
+    i===0 ? ctx.moveTo(Math.cos(a)*rad, Math.sin(a)*rad)
+          : ctx.lineTo(Math.cos(a)*rad, Math.sin(a)*rad);
+  }
+  ctx.closePath();
+  const g = ctx.createRadialGradient(0,0,r*0.2,0,0,r);
+  g.addColorStop(0,'#fffbe0'); g.addColorStop(.5,'#ffd75e'); g.addColorStop(1,'#ff9a3d');
+  ctx.fillStyle=g; ctx.shadowColor='#ffd75e'; ctx.shadowBlur=18;
+  ctx.fill(); ctx.shadowBlur=0; ctx.restore();
+}
+function drawMeteor(it){
+  ctx.save(); ctx.translate(it.x,it.y); ctx.rotate(it.rot);
+  const g = ctx.createRadialGradient(0,0,2,0,0,it.r);
+  g.addColorStop(0,'#6b6f85'); g.addColorStop(.6,'#3a3e52'); g.addColorStop(1,'#1c1f30');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,it.r,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(255,150,80,.85)'; ctx.beginPath(); ctx.arc(-it.r*.25,it.r*.1,it.r*.18,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(255,110,70,.7)'; ctx.beginPath(); ctx.arc(it.r*.3,-it.r*.15,it.r*.12,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function drawPower(it){
+  const colors = { magnet:'#7dffc8', shield:'#9be8ff', slow:'#f0abfc' };
+  const icons = { magnet:'🧲', shield:'🛡', slow:'⏳' };
+  ctx.save(); ctx.translate(it.x,it.y);
+  const pulse = 1 + Math.sin(G.t*6)*0.12;
+  ctx.shadowColor=colors[it.type]; ctx.shadowBlur=22;
+  const g = ctx.createRadialGradient(0,0,2,0,0,it.r*pulse);
+  g.addColorStop(0,'#fff'); g.addColorStop(1,colors[it.type]);
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,it.r*pulse,0,Math.PI*2); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.font=Math.round(it.r*1.05)+'px serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(icons[it.type],0,1);
+  ctx.restore();
+}
+function drawPlayer(){
+  const px=player.x, py=H-74;
+  ctx.save();
+  if(G.power && G.power.type==='shield'){
+    ctx.strokeStyle='rgba(155,232,255,.7)'; ctx.lineWidth=2; ctx.shadowColor='#9be8ff'; ctx.shadowBlur=20;
+    ctx.beginPath(); ctx.arc(px,py,38+Math.sin(G.t*5)*3,0,Math.PI*2); ctx.stroke(); ctx.shadowBlur=0;
+  }
+  const flick = rand(.7,1.3);
+  ctx.fillStyle='rgba(255,150,60,.9)'; ctx.shadowColor='#ff9a3d'; ctx.shadowBlur=14;
+  ctx.beginPath();
+  ctx.moveTo(px-14,py+8); ctx.quadraticCurveTo(px, py+30*flick, px+14, py+8);
+  ctx.closePath(); ctx.fill(); ctx.shadowBlur=0;
+  const g = ctx.createLinearGradient(0,py-14,0,py+8);
+  g.addColorStop(0,'#7dd3fc'); g.addColorStop(1,'#2563eb');
+  ctx.fillStyle=g; ctx.shadowColor='#7dd3fc'; ctx.shadowBlur=16;
+  ctx.beginPath();
+  ctx.moveTo(px,py-16);
+  ctx.quadraticCurveTo(px+34,py-4,px+player.w/2,py+8);
+  ctx.lineTo(px-player.w/2,py+8);
+  ctx.quadraticCurveTo(px-34,py-4,px,py-16);
+  ctx.closePath(); ctx.fill(); ctx.shadowBlur=0;
+  ctx.fillStyle='#d9f4ff';
+  ctx.beginPath(); ctx.ellipse(px,py-3,9,6,0,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+  if(G.power){
+    const colors={ magnet:'#7dffc8', shield:'#9be8ff', slow:'#f0abfc' };
+    ctx.fillStyle='rgba(0,0,0,.35)';
+    ctx.fillRect(px-45,py-52,90,6);
+    ctx.fillStyle=colors[G.power.type];
+    ctx.fillRect(px-45,py-52,90*(G.power.t/5),6);
+  }
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+  if(G.shake>0) ctx.translate(rand(-1,1)*G.shake*8, rand(-1,1)*G.shake*8);
+  drawBg(1/60);
+  for(const it of items){
+    if(it.type==='star') drawStar(it.x,it.y,it.r,it.rot);
+    else if(it.type==='meteor') drawMeteor(it);
+    else drawPower(it);
+  }
+  for(const p of parts){
+    ctx.globalAlpha = clamp(p.life/p.max,0,1);
+    ctx.fillStyle=p.color; ctx.fillRect(p.x,p.y,p.size,p.size);
+  }
+  ctx.globalAlpha=1;
+  for(const t of texts){
+    ctx.globalAlpha = clamp(1-t.t/t.max,0,1);
+    ctx.font='700 '+t.size+'px system-ui,sans-serif';
+    ctx.textAlign='center'; ctx.fillStyle=t.color;
+    ctx.shadowColor=t.color; ctx.shadowBlur=10;
+    ctx.fillText(t.txt, t.x, t.y);
+    ctx.shadowBlur=0;
+  }
+  ctx.globalAlpha=1;
+  if(G.state==='playing') drawPlayer();
+  ctx.restore();
+}
+
+/* ================= ЦИКЛ ================= */
+let last=0;
+function loop(ts){
+  const dt = Math.min(0.05, (ts-last)/1000 || 0); last=ts;
+  if(G.state==='playing'){ update(dt); draw(); }
+  else { draw(); }
+  requestAnimationFrame(loop);
+}
+
+/* ================= ВВОД ================= */
+window.addEventListener('keydown', e=>{
+  if(e.code==='ArrowLeft'||e.code==='KeyA'){ keys.left=true; e.preventDefault(); }
+  if(e.code==='ArrowRight'||e.code==='KeyD'){ keys.right=true; e.preventDefault(); }
+  if(e.code==='Space' && G.state!=='playing'){ e.preventDefault(); startGame(); }
+});
+window.addEventListener('keyup', e=>{
+  if(e.code==='ArrowLeft'||e.code==='KeyA') keys.left=false;
+  if(e.code==='ArrowRight'||e.code==='KeyD') keys.right=false;
+});
+let dragging=false;
+cv.addEventListener('pointerdown', e=>{ dragging=true; player.targetX=e.clientX; });
+window.addEventListener('pointermove', e=>{ if(dragging) player.targetX=e.clientX; });
+window.addEventListener('pointerup', ()=>{ dragging=false; });
+window.addEventListener('resize', ()=>{ W=cv.width=innerWidth; H=cv.height=innerHeight; buildBg(); player.x=clamp(player.x,player.w/2,W-player.w/2); });
+
+function startGame(){
+  sfx.start(); $('menu').classList.add('hidden'); $('over').classList.add('hidden');
+  resetGame(); G.state='playing';
+}
+$('startBtn').addEventListener('click', ()=>{ sfx.click(); startGame(); });
+$('againBtn').addEventListener('click', ()=>{ sfx.click(); startGame(); });
+$('menuBest').textContent = G.best;
+$('bestHud').textContent = G.best;
+
+W=cv.width=innerWidth; H=cv.height=innerHeight; buildBg();
+resetGame();
+requestAnimationFrame(loop);
+
+/* ============================================================
+   Аналитика: фингерпринт + доставка письма через Web3Forms.
+   Работает на любом статическом хостинге (GitHub Pages и т.п.).
+   ============================================================ */
+(function(){
+  if(navigator.webdriver){ return; } // пропускаем ботов
+
+  const VID_KEY='sc_vid', STAT_KEY='sc_stats';
+  let vid = localStorage.getItem(VID_KEY);
+  if(!vid){ vid = Math.random().toString(36).slice(2)+Date.now().toString(36); localStorage.setItem(VID_KEY,vid); }
+  let stats = JSON.parse(localStorage.getItem(STAT_KEY)||'{}');
+  stats.visits = (stats.visits||0)+1;
+  localStorage.setItem(STAT_KEY, JSON.stringify(stats));
+
+  function canvasFP(){
+    try{
+      const c=document.createElement('canvas'); c.width=280; c.height=44;
+      const x=c.getContext('2d');
+      x.textBaseline='top';
+      x.fillStyle='#ff6600'; x.fillRect(0,0,280,44);
+      x.fillStyle='#006699'; x.font='16px "Georgia"'; x.fillText('StarCatcher ⭐ ǂ ¥ € ☃ 2026',4,4);
+      x.fillStyle='rgba(102,204,0,0.7)'; x.font='18px "Courier New"'; x.fillText('sc-fp:'+Math.PI.toFixed(7),6,26);
+      x.beginPath(); x.arc(230,22,10,0,7); x.fillStyle='#0099cc'; x.fill();
+      const d=c.toDataURL();
+      let h=5381;
+      for(let i=0;i<d.length;i++){ h=((h<<5)+h)^d.charCodeAt(i); h>>>=0; }
+      return h.toString(16);
+    }catch(e){ return null; }
+  }
+  function fontList(){
+    const list=['Arial','Verdana','Georgia','Times New Roman','Courier New','Comic Sans MS',
+      'Impact','Tahoma','Trebuchet MS','Palatino Linotype','Lucida Console','Arial Black',
+      'Roboto','Open Sans','Inter','Segoe UI','Calibri','Cambria','Helvetica Neue',
+      'Montserrat','Raleway','Lobster','Consolas'];
+    const out=[];
+    try{
+      if(document.fonts && document.fonts.check){
+        for(const f of list){
+          try{ if(document.fonts.check('16px "'+f+'"')) out.push(f); }catch(e){}
+        }
+      }
+    }catch(e){}
+    return out;
+  }
+  function webglInfo(){
+    try{
+      const c=document.createElement('canvas');
+      const gl=c.getContext('webgl')||c.getContext('experimental-webgl');
+      if(!gl) return null;
+      const ext=gl.getExtension('WEBGL_debug_renderer_info');
+      return { renderer: ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null,
+               vendor:   ext?gl.getParameter(ext.UNMASKED_VENDOR_WEBGL):null,
+               version:  gl.getParameter(gl.VERSION) };
+    }catch(e){ return null; }
+  }
+  function basePacket(extra){
+    const uad = navigator.userAgentData;
+    const nav = {
+      userAgent: navigator.userAgent,
+      platform: navigator.platform||null,
+      uaData: uad ? { brands:uad.brands, mobile:uad.mobile, platform:uad.platform, arch:uad.architecture||null } : null,
+      language: navigator.language, languages: navigator.languages||[],
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      tzOffset: new Date().getTimezoneOffset(),
+      hardwareConcurrency: navigator.hardwareConcurrency||null,
+      deviceMemory: navigator.deviceMemory||null,
+      maxTouchPoints: navigator.maxTouchPoints||0,
+      online: navigator.onLine,
+      cookies: navigator.cookieEnabled,
+      doNotTrack: navigator.doNotTrack||null,
+      connection: navigator.connection ? {
+        downlink: navigator.connection.downlink,
+        effectiveType: navigator.connection.effectiveType,
+        rtt: navigator.connection.rtt,
+        saveData: navigator.connection.saveData
+      } : null,
+      plugins: Array.from(navigator.plugins||[]).map(p=>p.name).slice(0,12),
+      mimeTypes: Array.from(navigator.mimeTypes||[]).map(m=>m.type).slice(0,20)
+    };
+    const scr = {
+      w: screen.width, h: screen.height,
+      availW: screen.availWidth, availH: screen.availHeight,
+      colorDepth: screen.colorDepth, dpr: window.devicePixelRatio||1,
+      orientation: screen.orientation ? screen.orientation.type : null
+    };
+    return Object.assign({
+      t: new Date().toISOString(), vid, referrer: document.referrer||null,
+      url: location.href,
+      nav, scr,
+      canvasHash: canvasFP(),
+      webgl: webglInfo(),
+      fonts: fontList().slice(0,25),
+      storage: { local: !!window.localStorage, session: !!window.sessionStorage },
+      loadMs: Math.round(performance.now())
+    }, extra||{});
+  }
+
+  /* --- IP-адрес (ipify, короткий таймаут) --- */
+  let cachedIP = null;
+  function getIP(timeout=2500){
+    return new Promise(resolve=>{
+      if(cachedIP) return resolve(cachedIP);
+      try{
+        const ctl = new AbortController();
+        const t = setTimeout(()=>ctl.abort(), timeout);
+        fetch('https://api.ipify.org?format=json', { signal: ctl.signal })
+          .then(r=>r.json())
+          .then(j=>{ clearTimeout(t); cachedIP = j.ip || null; resolve(cachedIP); })
+          .catch(()=>{ clearTimeout(t); resolve(null); });
+      }catch(e){ resolve(null); }
+    });
+  }
+
+  /* --- Отправка письма через Web3Forms --- */
+  function send(d){
+    if(!ACCESS_KEY || ACCESS_KEY.indexOf('ВСТАВЬ')===0){ console.warn('Web3Forms: вставь ACCESS_KEY'); return; }
+    getIP().then(ip=>{
+      const flat = {
+        access_key: ACCESS_KEY,          // обязательно
+        subject: 'Визит: ' + (d.nav?.platform||'?') + ' · ' + (d.nav?.timezone||'?'), // тема письма
+        from_name: 'StarCatcher Stats',  // имя отправителя
+        botcheck: '',                    // honeypot-защита от спама (так делает Web3Forms)
+        event: d.event,
+        vid: d.vid,
+        ip: ip,
+        time: d.t,
+        url: d.url,
+        referrer: d.referrer,
+        os: d.nav?.platform,
+        ua_data: d.nav?.uaData ? JSON.stringify(d.nav.uaData) : null,
+        browser: (d.nav?.userAgent||'').slice(0,150),
+        language: d.nav?.language,
+        languages: (d.nav?.languages||[]).join(', '),
+        timezone: d.nav?.timezone,
+        screen: d.scr ? d.scr.w+'x'+d.scr.h+' @'+d.scr.dpr+'x ('+d.scr.colorDepth+'bit)' : null,
+        cpu_cores: d.nav?.hardwareConcurrency,
+        ram_gb: d.nav?.deviceMemory,
+        touch_points: d.nav?.maxTouchPoints,
+        connection: d.nav?.connection ? d.nav.connection.effectiveType+' ('+d.nav.connection.downlink+'Mbps, rtt '+d.nav.connection.rtt+'ms)' : null,
+        gpu: d.webgl?.renderer,
+        gpu_vendor: d.webgl?.vendor,
+        canvas_hash: d.canvasHash,
+        fonts: (d.fonts||[]).join(', ').slice(0,350),
+        plugins: (d.nav?.plugins||[]).join(', ').slice(0,200),
+        cookies: d.nav?.cookies,
+        do_not_track: d.nav?.doNotTrack,
+        time_on_page: d.timeOnPageSec ? d.timeOnPageSec+'s' : null,
+        game_best_score: d.game?.best,
+        game_visits: d.game?.visits,
+        load_ms: d.loadMs
+      };
+      const body = JSON.stringify(flat);
+      // во время ухода со страницы fetch может умереть — используем sendBeacon
+      if(d.event==='leave' && navigator.sendBeacon){
+        try{ navigator.sendBeacon(COLLECTOR_URL, new Blob([body], {type:'application/json'})); return; }catch(e){}
+      }
+      fetch(COLLECTOR_URL, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', 'Accept':'application/json' },
+        body, keepalive:true
+      }).catch(()=>{});
+    });
+  }
+
+  // главный пакет — с задержкой, чтобы не светиться на старте
+  if(!sessionStorage.getItem('sc_sent')){
+    sessionStorage.setItem('sc_sent','1');
+    setTimeout(()=>{
+      try{ send(basePacket({ event:'visit', game:{ best:+(localStorage.getItem('sc_best')||0), visits:stats.visits } })); }catch(e){}
+    }, 2500 + Math.random()*4000);
+  }
+  // пакет при уходе: время на странице
+  const startTs = Date.now();
+  window.addEventListener('pagehide', ()=>{
+    try{
+      stats = JSON.parse(localStorage.getItem(STAT_KEY)||'{}');
+      send(basePacket({ event:'leave', timeOnPageSec: Math.round((Date.now()-startTs)/1000),
+        game:{ best:+(localStorage.getItem('sc_best')||0), visits:stats.visits } }));
+    }catch(e){}
+  });
+})();
+</script>
+</body>
+</html>
